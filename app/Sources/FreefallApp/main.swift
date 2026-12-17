@@ -167,6 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func commandView(on screen: NSScreen) -> PopoverView {
         PopoverView(state: state, openSettings: { [weak self] in self?.show("settings") },
                     openHistory: { [weak self] in self?.show("history") },
+                    openParallel: { [weak self] in self?.show("parallel") },
                     maximumHeight: CommandBox.maxHeight(visibleFrame: screen.visibleFrame))
     }
 
@@ -440,6 +441,9 @@ enum AppWindows {
             view = AnyView(HistoryView(state: state))
             title = "History"
             style.insert(.fullSizeContentView)
+        case "parallel":
+            view = AnyView(ParallelTasksView(state: state))
+            title = "Background tasks"
         case "disclosure":
             view = AnyView(DisclosureView(state: state, done: onboardingDone))
             title = "What Freefall sends"

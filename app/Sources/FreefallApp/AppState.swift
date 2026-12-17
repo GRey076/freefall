@@ -420,6 +420,11 @@ final class AppState: ObservableObject {
     var pendingText: [PendingText] = []
     var forcedMode: InputMode?
     var session: ClientSession?
+    /// Independent, app-scoped workers. Each gets its own private capture and
+    /// brain session, so background input for one app cannot be confused with
+    /// another worker's target.
+    @Published var parallelTasks: [ParallelTask] = []
+    var parallelSessions: [UUID: ClientSession] = [:]
     let mic: any MicrophoneStreaming
     var audioSeq: UInt32 = 0
     /// Monotonic clock for the microphone arrival watchdog; replaced in tests.
@@ -890,6 +895,7 @@ final class AppState: ObservableObject {
     }
 
     func openSession(at url: URL) {
+        stopAllParallelTasks()
         session?.close()
         session = nil
         var cfg = SessionConfig()

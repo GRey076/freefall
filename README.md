@@ -148,6 +148,7 @@ flowchart LR
 </p>
 
 - **Native macOS app.** A menu-bar app with push to talk (hold the talk shortcut, ⌃Space by default), an on-screen companion that shows where it is about to act, and four input modes: Dry-run, Background (works inside another app while your pointer stays put), Drive, and Guide (explains, points and draws, never acts). See [The macOS app](#the-macos-app).
+- **Parallel background tasks.** The macOS app can run up to three independent workers at once, each bound to a different open app. Each worker gets a private capture and a separate brain session; the worker sends input to its app process without moving the real pointer or opening a Freefall window.
 - **Spoken replies, off by default.** Answers are written on screen. Turn on Speak replies (Settings > Voice) and every reply is spoken as it arrives, on your Mac with no key and no network. An OpenAI voice is optional. The talk shortcut (⌃Space by default) or Esc stops it at once.
 - **Any model.** One `vendor:model` string picks the planner: OpenAI, Anthropic, Gemini, OpenRouter, Ollama, LM Studio, vLLM or any OpenAI-compatible server. Or your ChatGPT plan, with no API key, through the Codex CLI you already signed in with. No vendor SDKs; every adapter is a thin HTTP client.
 - **The best model by default.** On first launch Freefall picks the best working model from the public benchmark ([BENCHMARKS.md](BENCHMARKS.md)), one that passed every safety check, and keeps that pick. A model you choose always wins.
@@ -276,6 +277,8 @@ freefall serve --provider openrouter:anthropic/claude-haiku-5.5 --decider openai
 ```
 
 **Talk: hold ⌃Space** (Control and Space) from any app, and let go when you are done. The default is ⌃⇧Space (Control+Shift+Space) on a Mac with more than one keyboard layout, because macOS switches the input source on ⌃Space there. Or type in the popover. The shortcut is shown on the last onboarding screen, under the popover's ask field and in Settings > Shortcuts. Before you have a model key, try an instant command such as "scroll down" from the onboarding dry run.
+
+**Parallel background tasks.** Open **Background tasks** from the menu-bar popover, choose an app that is already running, and submit a separate task for it. Up to three workers can run at once, with one worker per app. Each worker captures only its selected app's windows, does not use the microphone or overlay, and stops when the task finishes or you stop it. Tasks use the same brain and model as the main session. Keep target app windows visible while a worker is using them; if the main Freefall connection restarts, its background workers stop too.
 
 If short push-to-talk clips are transcribed in the wrong language, add an ISO 639-1 language code (such as `fr` for French or `zh` for Chinese) at the top level of the brain's `~/.config/freefall/config.toml`:
 
