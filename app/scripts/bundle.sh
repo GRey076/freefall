@@ -120,6 +120,13 @@ make_app() {
     cp ../src/freefall/model_picks.json "$app/Contents/Resources/model_picks.json"
   fi
   printf 'APPL????' > "$app/Contents/PkgInfo"
+  # The workspace may be materialized by a file provider with provenance or
+  # Finder metadata. Those attributes invalidate a fresh code signature.
+  xattr -cr "$app"
+  # Finder and File Provider recreate these two on package directories, even
+  # after a recursive clear. Remove them explicitly before signing.
+  xattr -d com.apple.FinderInfo "$app" 2>/dev/null || true
+  xattr -d 'com.apple.fileprovider.fpfs#P' "$app" 2>/dev/null || true
   if [ -n "$SIGN_ID" ]; then
     sign --force --options runtime "$TIMESTAMP" --entitlements "$ents" --sign "$SIGN_ID" "$app"
   else
@@ -134,6 +141,7 @@ make_app "Freefall" FreefallApp Resources/Freefall-Info.plist Resources/Freefall
 make_app "FixtureApp" FixtureApp Resources/FixtureApp-Info.plist Resources/FixtureApp.entitlements
 # Headless client next to the apps, same signature.
 cp "$BIN/freefall-client" "$OUT/freefall-client"
+xattr -c "$OUT/freefall-client"
 if [ -n "$SIGN_ID" ]; then
   sign --force --options runtime "$TIMESTAMP" --sign "$SIGN_ID" "$OUT/freefall-client"
 else

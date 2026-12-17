@@ -1348,7 +1348,12 @@ class Session:
                     raise instant.InstantError(f"Nothing was done: the app stopped sending the screen ({why}).")
                 frame = self.ring.newest() or await self.ring.wait_first()
                 if frame is None:
-                    raise instant.InstantError("No screen frame yet: Freefall needs Screen Recording to act.")
+                    raise instant.InstantError(
+                        "No usable screen frame yet. Check Screen Recording for this copy of Freefall. "
+                        "On Mac, Accessibility must also be allowed: Freefall withholds every frame until it "
+                        "can hide password fields. If either permission is already on, remove the old Freefall "
+                        "entry, add the copy you opened, then quit and reopen it."
+                    )
                 lines = instant.plan(intent, frame.width, frame.height, self.pointer_px(frame))
                 await self.publish_tasks()
                 await b.raw(lines)

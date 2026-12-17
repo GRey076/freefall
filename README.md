@@ -280,6 +280,8 @@ freefall serve --provider openrouter:anthropic/claude-haiku-5.5 --decider openai
 
 **Parallel background tasks.** Open **Background tasks** from the menu-bar popover, choose an app that is already running, and submit a separate task for it. Up to three workers can run at once, with one worker per app. Each worker captures only its selected app's windows, does not use the microphone or overlay, and stops when the task finishes or you stop it. Tasks use the same brain and model as the main session. Keep target app windows visible while a worker is using them; if the main Freefall connection restarts, its background workers stop too.
 
+When Gemini is the selected planner and its key is saved in Freefall, push-to-talk uses Gemini's `gemini-3.5-flash-lite` transcription model by default. This avoids requiring a second OpenAI key just to use voice. Live mode checks Screen Recording and Accessibility before opening the microphone or screen stream; both are required for safe screen use.
+
 If short push-to-talk clips are transcribed in the wrong language, add an ISO 639-1 language code (such as `fr` for French or `zh` for Chinese) at the top level of the brain's `~/.config/freefall/config.toml`:
 
 ```toml

@@ -555,7 +555,16 @@ final class AppState: ObservableObject {
     /// The voice is set to stay on this Mac: the Whisper server or a speech
     /// model downloaded in Settings > Voice. Live, which streams the mic, stays off.
     var voiceKeptLocal: Bool { voiceLocal || !speechModel.isEmpty }
-    var brainArguments: [String] { BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage, model: speechModel).serveArguments }
+    var brainArguments: [String] {
+        let voice = BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage, model: speechModel).serveArguments
+        // A Gemini planner already has the Gemini key in the brain process.
+        // Reuse that provider for push-to-talk transcription instead of
+        // silently disabling voice because the default OpenAI STT key is absent.
+        if !voiceLocal, speechModel.isEmpty, provider == "Gemini", keyIsSaved("GEMINI_API_KEY") {
+            return ["--stt", "gemini:gemini-3.5-flash-lite"] + voice
+        }
+        return voice
+    }
 
     /// What the connected brain says about its speech-to-text
     /// (`session.created.voice_local`); nil before it says so or for an older brain.
@@ -1320,6 +1329,13 @@ final class AppState: ObservableObject {
             wantsLive = true
             needsDisclosure = true
             showDisclosure()
+            return
+        }
+        // Live watches the screen as well as the microphone. Refuse it before
+        // opening either stream when this app copy cannot deliver safe frames.
+        if let problem = checkReadiness(for: .spoken) {
+            wantsLive = false
+            notify(CompanionNotice(short: problem.short, full: problem.full), state: .error)
             return
         }
         if listening { stopListening() }
