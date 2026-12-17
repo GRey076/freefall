@@ -6,6 +6,8 @@ and tested on its own:
     python3 scripts/dmg_brain.py fetch  --cache DIR            download + verify the pinned runtime
     python3 scripts/dmg_brain.py stage  --app APP --cache DIR  runtime + pinned brain into APP/Contents/Resources/brain
     python3 scripts/dmg_brain.py sign   --app APP [--identity ID]  sign the brain inside out, then the app
+                                      --keychain KEYCHAIN --no-timestamp for a local identity
+                                      --disable-library-validation for a no-Team-ID identity
     python3 scripts/dmg_brain.py plan                          which release steps the environment allows
     python3 scripts/dmg_brain.py lock                          regenerate scripts/brain-lock.txt and
                                                                scripts/brain-lock-windows.txt (needs uv)
@@ -30,6 +32,7 @@ import json
 import os
 import plistlib
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -638,49 +641,83 @@ def macho_files(brain: Path) -> tuple[list[Path], list[Path]]:
     return libs, exes
 
 
-def brain_entitlements(adhoc: bool, out_dir: Path) -> Path:
-    """The brain's own entitlements. With a Developer ID every library shares
-    the team ID, so library validation stays on; an ad-hoc signature has no
-    team ID, so the ad-hoc build turns it off for the brain only."""
+def brain_entitlements(disable_library_validation: bool, out_dir: Path) -> Path | None:
+    """The brain's own entitlements. Code without a Team ID (ad-hoc or a
+    self-signed local identity) needs library validation disabled so Python
+    can load its native extensions under the hardened runtime."""
     base = plistlib.loads((ROOT / "app/Resources/Brain.entitlements").read_bytes())
-    if adhoc:
+    if disable_library_validation:
         base["com.apple.security.cs.disable-library-validation"] = True
+    if not base:
+        return None
     out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / ("Brain-adhoc.entitlements" if adhoc else "Brain.entitlements")
+    path = out_dir / ("Brain-no-team.entitlements" if disable_library_validation else "Brain.entitlements")
     path.write_bytes(plistlib.dumps(base))
     return path
 
 
-def codesign_args(identity: str | None, entitlements: Path | None = None) -> list[str]:
+def codesign_args(identity: str | None, entitlements: Path | None = None,
+                  keychain: Path | None = None, timestamp: bool = True) -> list[str]:
     args = ["codesign", "--force", "--options", "runtime"]
     if identity:
-        args += ["--timestamp", "--sign", identity]
+        args += (["--timestamp"] if timestamp else ["--timestamp=none"]) + ["--sign", identity]
     else:
         args += ["--sign", "-"]
+    if keychain:
+        args += ["--keychain", str(keychain)]
     if entitlements:
         args += ["--entitlements", str(entitlements)]
     return args
 
 
-def sign(app: Path, identity: str | None, work: Path) -> None:
+def sign(app: Path, identity: str | None, work: Path, *, disable_library_validation: bool = False,
+         keychain: Path | None = None, timestamp: bool = True) -> None:
     brain = app / BRAIN_DIR
     libs, exes = macho_files(brain)
-    ents = brain_entitlements(identity is None, work)
-    for chunk in range(0, len(libs), 64):
+    ents = brain_entitlements(identity is None or disable_library_validation, work)
+
+    # A self-signed local identity has no Team ID. Add its dedicated keychain
+    # temporarily so codesign can verify the completed bundle, then restore
+    # the user's search list even when signing fails.
+    original_keychains: list[str] | None = None
+    if keychain:
+        raw = subprocess.check_output(["security", "list-keychains", "-d", "user"], text=True)
+        original_keychains = shlex.split(raw)
+        local_keychain = str(keychain.resolve())
+        if local_keychain not in original_keychains:
+            subprocess.run(
+                ["security", "list-keychains", "-d", "user", "-s", *original_keychains, local_keychain],
+                check=True,
+            )
+    try:
+        for chunk in range(0, len(libs), 64):
+            subprocess.run(
+                codesign_args(identity, keychain=keychain, timestamp=timestamp)
+                + [str(p) for p in libs[chunk : chunk + 64]],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
         subprocess.run(
-            codesign_args(identity) + [str(p) for p in libs[chunk : chunk + 64]],
+            codesign_args(identity, ents, keychain, timestamp) + [str(p) for p in exes],
             check=True,
-            stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-    subprocess.run(codesign_args(identity, ents) + [str(p) for p in exes], check=True, stderr=subprocess.DEVNULL)
-    app_ents = ROOT / "app/Resources/Freefall.entitlements"
-    subprocess.run(codesign_args(identity, app_ents) + [str(app)], check=True, stderr=subprocess.DEVNULL)
-    subprocess.run(["codesign", "--verify", "--strict", "--deep", str(app)], check=True)
-    log(
-        f"signed {len(libs)} libraries, {len(exes)} brain executables and the app "
-        f"({'Developer ID' if identity else 'ad-hoc'}, hardened runtime)"
-    )
+        app_ents = ROOT / "app/Resources/Freefall.entitlements"
+        subprocess.run(
+            codesign_args(identity, app_ents, keychain, timestamp) + [str(app)],
+            check=True,
+            stderr=subprocess.DEVNULL,
+        )
+        subprocess.run(["codesign", "--verify", "--strict", "--deep", str(app)], check=True)
+    finally:
+        if original_keychains is not None:
+            subprocess.run(
+                ["security", "list-keychains", "-d", "user", "-s", *original_keychains],
+                check=False,
+            )
+    signer = "local identity" if keychain and identity else "Developer ID" if identity else "ad-hoc"
+    log(f"signed {len(libs)} libraries, {len(exes)} brain executables and the app ({signer}, hardened runtime)")
 
 
 # ---------------------------------------------------------------- plan
@@ -747,6 +784,10 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--app", type=Path, required=True)
     g.add_argument("--identity", default="")
     g.add_argument("--work", type=Path, required=True)
+    g.add_argument("--keychain", type=Path, help="keychain containing a local signing identity")
+    g.add_argument("--no-timestamp", action="store_true", help="skip Apple's timestamp service for local signing")
+    g.add_argument("--disable-library-validation", action="store_true",
+                   help="for identities without a Team ID, let bundled Python load native extensions")
     p = sub.add_parser("plan")
     p.add_argument("--field", choices=["mode", "identity", "notary", "why"])
     sub.add_parser("lock")
@@ -758,7 +799,7 @@ def main(argv: list[str] | None = None) -> int:
     k = sub.add_parser("leaks")
     k.add_argument("--app", type=Path, required=True)
     a = ap.parse_args(argv)
-    for name in ("app", "cache", "work"):
+    for name in ("app", "cache", "work", "keychain"):
         if getattr(a, name, None) is not None:
             setattr(a, name, getattr(a, name).resolve())
     if a.cmd == "fetch":
@@ -766,7 +807,8 @@ def main(argv: list[str] | None = None) -> int:
     elif a.cmd == "stage":
         stage(a.app, a.cache)
     elif a.cmd == "sign":
-        sign(a.app, a.identity or None, a.work)
+        sign(a.app, a.identity or None, a.work, disable_library_validation=a.disable_library_validation,
+             keychain=a.keychain, timestamp=not a.no_timestamp)
     elif a.cmd == "lock":
         for target in TARGETS:
             write_lock(target=target)
