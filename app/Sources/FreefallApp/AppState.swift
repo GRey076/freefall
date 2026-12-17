@@ -726,6 +726,14 @@ final class AppState: ObservableObject {
         return p
     }
 
+    /// A permission grant can arrive while a connected session is still open.
+    /// Retry only streams that failed specifically because Screen Recording
+    /// was unavailable, including background window sessions.
+    func screenRecordingPermissionGranted() {
+        session?.screenRecordingPermissionGranted()
+        parallelSessions.values.forEach { $0.screenRecordingPermissionGranted() }
+    }
+
     /// Writes the status file `freefall-client doctor` reads (no keys, no text).
     func recordStatus(_ permissions: InputReadiness.Permissions? = nil) {
         let account = BrainLaunch.provider(named: provider).keyAccount
@@ -1606,8 +1614,10 @@ final class PermissionsModel: ObservableObject {
         timer = nil
     }
     func refresh() {
-        screen = CGPreflightScreenCaptureAccess()
-        accessibility = AXIsProcessTrusted()
+        let currentScreen = CGPreflightScreenCaptureAccess()
+        let currentAccessibility = AXIsProcessTrusted()
+        if screen != currentScreen { screen = currentScreen }
+        if accessibility != currentAccessibility { accessibility = currentAccessibility }
     }
     /// This app's grants as `InputReadiness` reads them (no prompt).
     static var current: InputReadiness.Permissions {

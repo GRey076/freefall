@@ -22,6 +22,7 @@ struct SettingsView: View {
 
     @ObservedObject var state: AppState
     @ViewState var pane: Pane? = .general
+    @StateObject var permissions = PermissionsModel()
     @StateObject var mic = MicrophonePermission()
     @StateObject var appNotes = AppNotesModel()
     @ViewState var reportNote: String?
@@ -240,6 +241,16 @@ struct SettingsView: View {
 
     var safety: some View { Form { safetySection } }
 
+    /// Settings shows the permissions reported by this running copy of
+    /// Freefall. Keep the frame evidence from AppState, while refreshing the
+    /// TCC flags independently as the user returns from System Settings.
+    var permissionSnapshot: InputReadiness.Permissions {
+        var p = state.currentPermissions()
+        p.screenRecording = permissions.screen
+        p.accessibility = permissions.accessibility
+        return p
+    }
+
     var privacy: some View {
         Form {
             Section(header: FormHeader("What leaves your Mac")) {
@@ -274,7 +285,7 @@ struct SettingsView: View {
             memorySection
             appNotesSection
             Section(header: FormHeader("Permissions")) {
-                let granted = state.currentPermissions()
+                let granted = permissionSnapshot
                 permissionRow("Screen Recording", granted.screenRecordingWorks) {
                     PermissionsModel.open("Privacy_ScreenCapture")
                 }
@@ -292,12 +303,25 @@ struct SettingsView: View {
                     Task { await mic.resolve { PermissionsModel.open("Privacy_Microphone") } }
                 }
                 .disabled(mic.requesting)
-                .onAppear { mic.refresh() }
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                    mic.refresh()
-                }
             }
         }
+        .onAppear {
+            permissions.poll()
+            mic.refresh()
+            state.recordStatus(permissionSnapshot)
+        }
+        .onDisappear { permissions.stopPolling() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            permissions.refresh()
+            mic.refresh()
+            state.recordStatus(permissionSnapshot)
+        }
+        .onChange(of: permissions.screen) { wasGranted, isGranted in
+            if !wasGranted && isGranted { state.screenRecordingPermissionGranted() }
+            state.recordStatus(permissionSnapshot)
+        }
+        .onChange(of: permissions.accessibility) { _, _ in state.recordStatus(permissionSnapshot) }
+        .onChange(of: mic.status) { _, _ in state.recordStatus(permissionSnapshot) }
     }
 
     /// Running apps for the Private mode picker, keeping the saved one listed.

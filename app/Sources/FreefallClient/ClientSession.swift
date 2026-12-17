@@ -409,6 +409,7 @@ public final class ClientSession {
     }
 
     func startCapture() {
+        captureNeedsPermissionRetry = false
         let c = newCapturer()
         c.onLog = { [weak self] m in DispatchQueue.main.async { self?.events.log(m) } }
         c.onHold = { [weak self] why, since in
@@ -437,6 +438,22 @@ public final class ClientSession {
     }
 
     private var lastCaptureFailure: String?
+    private var captureNeedsPermissionRetry = false
+
+    /// A stream that failed before Screen Recording was granted does not
+    /// recover just because TCC changed. Some macOS versions also let the
+    /// stream start without delivering frames. Retry either case when this
+    /// process observes the new grant, preserving the session and frame seq.
+    public func screenRecordingPermissionGranted() {
+        let hasNoFrameYet = lastScreenFrameAt == nil && capturer != nil
+        guard (captureNeedsPermissionRetry || hasNoFrameYet), !stopped,
+              config.captureEnabled, connection.isOpen else { return }
+        captureNeedsPermissionRetry = false
+        lastCaptureFailure = nil
+        capturer?.stop()
+        events.log("capture: restarting after Screen Recording permission grant")
+        startCapture()
+    }
 
     /// The socket can be healthy even when capture never produced a frame.
     /// Keep system error text and private app names out of the overlay.
@@ -444,6 +461,7 @@ public final class ClientSession {
         guard capturer === source, !source.stopped else { return }
         capturing = false
         let cause = error as NSError
+        captureNeedsPermissionRetry = !permitted
         let message: String
         if !permitted {
             message = "Check Screen Recording permission"
